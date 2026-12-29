@@ -149,6 +149,12 @@ src/
 
 The domain layer is framework-independent and covered by Vitest. Browser verification covers the diagram editor, wiring, zones and notes, panel drag and drop, project library, exports, printing, mobile drawers, and both interface languages.
 
+## Analytics
+
+Google Tag Manager container `GTM-NHZ7KQ9S` is installed in `index.html`. Volt Studio pushes named events to `window.dataLayer` for the main user actions: projects, exports, printing, library use, components, connections, boards and language changes.
+
+`GTM-NHZ7KQ9S` is a Tag Manager container ID, so a GA4 Google tag and GA4 Event tags must be configured inside GTM to see the events in Google Analytics. The full event list, parameters, privacy notes and setup steps are in [docs/analytics.md](docs/analytics.md).
+
 ## Notes on this rewrite
 
 - The original app exported a copy of itself plus the project as one standalone HTML file. This rewrite is a hosted Vite application, so that export is now a **standalone HTML report** (diagram, panel and BOM), while JSON export/import covers project portability.

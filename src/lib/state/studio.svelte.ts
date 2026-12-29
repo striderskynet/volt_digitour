@@ -23,6 +23,7 @@ import type {
 } from '../types';
 import { BUILTIN_BY_ID, CATEGORY_BY_ID, CUSTOM_CATEGORY, ICONS } from '../data';
 import { getLanguage, setLanguage as applyLanguage, t } from '../i18n.svelte';
+import { track } from '../analytics';
 import { asString, clamp, clone, uid } from '../utils';
 import { allDefinitions, catalogName, definitionOf } from '../domain/catalog';
 import {
@@ -173,6 +174,27 @@ function errorText(error: unknown): string {
 
 function plainProject(source: Project = project): Project {
   return JSON.parse(JSON.stringify(source)) as Project;
+}
+
+function projectStats(source: Project = project) {
+  return {
+    node_count: source.nodes.filter(node => node.type !== '__note').length,
+    edge_count: source.edges.length,
+    custom_components: source.custom.length,
+    boards: boardsOf(source).length
+  };
+}
+
+function trackComponentAdded(type: string, method: 'click' | 'drag', viewMode: ViewMode, mounted: boolean): void {
+  const definition = findDefinition(type);
+  track('volt_component_added', {
+    component_type: type,
+    component_category: definition?.category ?? 'custom',
+    modules: definition?.modules ?? 0,
+    method,
+    view_mode: viewMode,
+    mounted: mounted ? 'yes' : 'no'
+  });
 }
 
 function nowIso(): string {
@@ -363,6 +385,7 @@ async function init(): Promise<void> {
   fitActiveView();
   saveState = 'saved';
   if (created) void persistNow();
+  track('volt_app_ready', { language: getLanguage(), fresh_project: created ? 'yes' : 'no', ...projectStats() });
 }
 
 function commit(mutator: (draft: Project) => void): boolean {
@@ -412,6 +435,7 @@ function undo(): void {
   if (!boardById(project, ui.activeBoardId)) ui.activeBoardId = project.board.id;
   project.modifiedAt = nowIso();
   scheduleSave();
+  track('volt_history_action', { action: 'undo', undo_depth: history.length, redo_depth: future.length });
 }
 
 function redo(): void {
@@ -425,6 +449,7 @@ function redo(): void {
   if (!boardById(project, ui.activeBoardId)) ui.activeBoardId = project.board.id;
   project.modifiedAt = nowIso();
   scheduleSave();
+  track('volt_history_action', { action: 'redo', undo_depth: history.length, redo_depth: future.length });
 }
 
 function stageElement(mode: ViewMode = ui.mode): HTMLElement | null {
@@ -488,6 +513,7 @@ function resetZoom(): void {
 
 function setMode(mode: ViewMode): void {
   if (mode === ui.mode) return;
+  const previousMode = ui.mode;
   if (ui.mode !== 'bom') ui.views[ui.mode] = { ...ui.view };
   ui.mode = mode;
   ui.pending = null;
@@ -498,6 +524,7 @@ function setMode(mode: ViewMode): void {
   if (mode === 'panel' && !['select', 'pan'].includes(ui.tool)) ui.tool = 'select';
   if (mode === 'panel' && ui.category === 'all') ui.category = 'din';
   else if (mode === 'schematic' && ui.category === 'din') ui.category = 'all';
+  track('volt_view_changed', { view_mode: mode, previous_view: previousMode });
   if (mode === 'bom') return;
   const saved = ui.views[mode];
   if (saved) ui.view = { ...saved };
@@ -515,6 +542,7 @@ function setTool(tool: Tool): void {
     notify(t('This tool is available in Diagram view.'));
     return;
   }
+  const previousTool = ui.tool;
   ui.tool = tool;
   if (tool !== 'wire') ui.pending = null;
   if (tool === 'wire') {
@@ -522,6 +550,7 @@ function setTool(tool: Tool): void {
     ui.edgeId = null;
     ui.zoneId = null;
   }
+  if (previousTool !== tool) track('volt_tool_changed', { tool });
 }
 
 function toggleLibrary(): void {
@@ -551,6 +580,7 @@ function closeMobilePanels(): void {
 
 function setLanguage(language: Language): void {
   const next: Language = language === 'es' ? 'es' : 'en';
+  const previous = getLanguage();
   applyLanguage(next);
   if (project.settings.language !== next) {
     project.settings.language = next;
@@ -559,11 +589,14 @@ function setLanguage(language: Language): void {
   }
   savePrefs();
   if (typeof document !== 'undefined') document.title = t('Volt Studio - Electrical diagrams');
+  if (previous !== next) track('volt_language_changed', { language: next, previous_language: previous });
 }
 
 function toggleFavorite(id: string): void {
-  favorites = favorites.includes(id) ? favorites.filter(item => item !== id) : [...favorites, id];
+  const active = !favorites.includes(id);
+  favorites = active ? [...favorites, id] : favorites.filter(item => item !== id);
   savePrefs();
+  track('volt_favorite_toggled', { catalog_id: id, active: active ? 'yes' : 'no' });
 }
 
 function selectNode(id: string, additive = false): void {
@@ -625,7 +658,9 @@ function revealNode(id: string): void {
 }
 
 function setCategory(category: string): void {
+  const changed = ui.category !== category;
   ui.category = category;
+  if (changed) track('volt_catalog_filtered', { category, view_mode: ui.mode });
 }
 
 function setSearch(search: string): void {
@@ -707,6 +742,7 @@ function addNodeFromLibrary(type: string): void {
     notify(t('Unknown component.'), 'error');
     return;
   }
+  const originMode = ui.mode;
   const center = worldCenter();
   if (ui.mode === 'panel') {
     const modules = definition.modules ?? 0;
@@ -718,6 +754,7 @@ function addNodeFromLibrary(type: string): void {
         setMode('schematic');
         if (saved) ui.view = { ...saved };
         afterNodeCreated(node);
+        trackComponentAdded(type, 'click', originMode, false);
         if (!saved) void tick().then(fitActiveView);
       }
       notify(t('Component added to the diagram. This item cannot be mounted on a DIN rail.'));
@@ -738,6 +775,7 @@ function addNodeFromLibrary(type: string): void {
     }
     afterNodeCreated(node);
     if (node) {
+      trackComponentAdded(type, 'click', originMode, !!(node as DiagramNode).mount);
       if ((node as DiagramNode).mount) notify(`${t('Device placed on row ')}${(node as DiagramNode).mount!.row + 1}.`);
       else notify(t('The board is full: the device has been added to the unplaced items.'));
     }
@@ -745,6 +783,7 @@ function addNodeFromLibrary(type: string): void {
   }
   const node = createNodeAtWorld(type, center.x, center.y);
   afterNodeCreated(node);
+  if (node) trackComponentAdded(type, 'click', originMode, false);
 }
 
 function addPanelNodeAtPoint(type: string, point: Point): boolean {
@@ -757,6 +796,7 @@ function addPanelNodeAtPoint(type: string, point: Point): boolean {
   if (!modules) {
     const node = createNodeAtWorld(type, point.x, point.y);
     afterNodeCreated(node);
+    if (node) trackComponentAdded(type, 'drag', 'panel', false);
     notify(t('Component added to the diagram. This item cannot be mounted on a DIN rail.'));
     return !!node;
   }
@@ -784,6 +824,7 @@ function addPanelNodeAtPoint(type: string, point: Point): boolean {
     return false;
   }
   afterNodeCreated(created);
+  if (created) trackComponentAdded(type, 'drag', 'panel', !!(created as DiagramNode).mount);
   if (target.area === 'board') notify(`${t('Device placed on row ')}${target.row + 1}.`);
   else notify(t('Device added to the unplaced items.'));
   return !!created;
@@ -800,6 +841,7 @@ function dropCatalog(type: string, clientX: number, clientY: number): boolean {
   if (ui.mode === 'schematic') {
     const node = createNodeAtWorld(type, point.x, point.y);
     afterNodeCreated(node);
+    if (node) trackComponentAdded(type, 'drag', 'schematic', false);
     return !!node;
   }
   return addPanelNodeAtPoint(type, point);
@@ -813,6 +855,7 @@ function addNoteAt(worldX: number, worldY: number): string | null {
     return node;
   });
   afterNodeCreated(created);
+  if (created) track('volt_note_added', { view_mode: 'schematic' });
   return created?.id ?? null;
 }
 
@@ -834,6 +877,7 @@ function drawZone(a: Point, b: Point): string | null {
     return null;
   }
   selectZone(zoneId);
+  track('volt_zone_added', { width, height });
   return zoneId;
 }
 
@@ -867,6 +911,7 @@ function addBoard(): void {
   else void tick().then(fitActiveView);
   ui.mobileInspectorOpen = false;
   notify(t('Board added.'));
+  track('volt_board_added', { board_count: boardsOf(project).length });
 }
 
 function removeBoard(id: string = ui.activeBoardId): boolean {
@@ -897,6 +942,7 @@ function removeBoard(id: string = ui.activeBoardId): boolean {
   clearTransientSelection();
   void tick().then(fitActiveView);
   notify(t('Panel removed. Its devices are kept in the reserve and diagram.'));
+  track('volt_board_removed', { board_count: boardsOf(project).length });
   return true;
 }
 
@@ -928,6 +974,7 @@ function moveNodeToBoard(nodeId: string, boardId: string): boolean {
     return false;
   }
   ui.activeBoardId = boardId;
+  track('volt_device_moved_board', { method: 'inspector' });
   return true;
 }
 
@@ -964,6 +1011,7 @@ function mountNode(nodeId: string, row?: number, col?: number, boardId?: string)
   }
   ui.activeBoardId = target.id;
   if (row === undefined) notify(`${t('Device placed on row ')}${mount.row + 1}.`);
+  track('volt_device_mounted', { method: row === undefined ? 'auto_slot' : 'explicit', view_mode: ui.mode });
   return true;
 }
 
@@ -973,6 +1021,7 @@ function unmountNode(nodeId: string): void {
     commit(draft => {
       draft.nodes.find(node => node.id === nodeId)!.mount = null;
     });
+    track('volt_device_unmounted', { view_mode: ui.mode });
   } catch (error) {
     fail(error);
   }
@@ -995,6 +1044,7 @@ function autoMount(): void {
     return;
   }
   notify(placed ? `${placed}${t(' device(s) placed on the rails.')}` : t('No device to place, or the board is full.'));
+  track('volt_devices_auto_placed', { placed_count: placed, unplaced_count: project.nodes.filter(node => node.modules > 0 && !node.mount).length });
   if (ui.mode === 'panel') void tick().then(fitActiveView);
 }
 
@@ -1485,7 +1535,7 @@ function setWireChoice(value: string): void {
   ui.wireChoice = value === 'auto' ? 'auto' : (value as WireKind);
 }
 
-function connectNodes(fromNodeId: string, fromPortId: string, toNodeId: string, toPortId: string, kind: WireKind): string {
+function connectNodes(fromNodeId: string, fromPortId: string, toNodeId: string, toPortId: string, kind: WireKind, method: 'port' | 'dialog' = 'port'): string {
   const fromNode = project.nodes.find(node => node.id === fromNodeId);
   const toNode = project.nodes.find(node => node.id === toNodeId);
   if (!fromNode || !toNode) throw new Error(t('Component not found.'));
@@ -1526,6 +1576,7 @@ function connectNodes(fromNodeId: string, fromPortId: string, toNodeId: string, 
   ui.selection = [];
   ui.zoneId = null;
   ui.edgeId = edgeId;
+  track('volt_connection_created', { wire_kind: kind, method, total_connections: project.edges.length });
   return edgeId;
 }
 
@@ -1573,7 +1624,7 @@ function cancelWire(exit = false): void {
 
 function resetRoute(edgeId: string): void {
   try {
-    commit(draft => {
+    const changed = commit(draft => {
       const edge = draft.edges.find(item => item.id === edgeId);
       if (edge) {
         delete edge.routing;
@@ -1581,6 +1632,7 @@ function resetRoute(edgeId: string): void {
         edge.offset = 0;
       }
     });
+    if (changed) track('volt_route_edited', { edit_type: 'reset' });
   } catch (error) {
     fail(error);
   }
@@ -1600,6 +1652,7 @@ function setRouteTrack(edgeId: string, index: number, value: unknown): boolean {
     commit(draft => {
       draft.edges.find(item => item.id === edgeId)!.routing = routing;
     });
+    track('volt_route_edited', { edit_type: 'add_detour' });
     return true;
   } catch (error) {
     fail(error);
@@ -1703,6 +1756,7 @@ function addCustomComponent(input: {
       created = node;
     });
     afterNodeCreated(created);
+    track('volt_custom_component_created', { component_category: sanitized.category, modules: sanitized.modules, custom_components: project.custom.length });
     notify(t('Custom component added.'), 'success');
     return created ? (created as DiagramNode).id : null;
   } catch (error) {
@@ -1730,6 +1784,7 @@ async function newProject(template: TemplateId, name?: string): Promise<void> {
   saveState = 'saved';
   void persistNow();
   void refreshProjects();
+  track('volt_project_created', { template, custom_name: name?.trim() ? 'yes' : 'no', language: getLanguage(), ...projectStats() });
   notify(t('New project created.'), 'success');
 }
 
@@ -1740,6 +1795,7 @@ function renameProject(name: unknown): void {
     commit(draft => {
       draft.name = clean;
     });
+    track('volt_project_renamed');
   } catch (error) {
     fail(error);
   }
@@ -1760,6 +1816,7 @@ async function openProject(id: string): Promise<boolean> {
     fitActiveView();
     saveState = 'saved';
     await refreshProjects();
+    track('volt_project_opened', { source: 'library', ...projectStats() });
     notify(`${t('Project “')}${project.name}${t('” loaded.')}`, 'success');
     return true;
   } catch (error) {
@@ -1780,6 +1837,7 @@ async function duplicateProject(id: string): Promise<void> {
     copy.modifiedAt = stamp;
     await saveProjectRecord(copy);
     await refreshProjects();
+    track('volt_project_duplicated', projectStats(copy));
     notify(t('Project duplicated.'), 'success');
   } catch (error) {
     fail(error);
@@ -1787,6 +1845,7 @@ async function duplicateProject(id: string): Promise<void> {
 }
 
 async function deleteProject(id: string): Promise<void> {
+  const wasCurrent = id === project.id;
   try {
     await removeProject(id);
     if (id === project.id) {
@@ -1800,6 +1859,7 @@ async function deleteProject(id: string): Promise<void> {
       void persistNow();
     }
     await refreshProjects();
+    track('volt_project_deleted', { was_current: wasCurrent ? 'yes' : 'no', remaining_projects: projects.length });
     notify(t('Project deleted.'), 'success');
   } catch (error) {
     fail(error);
@@ -1822,6 +1882,7 @@ async function openProjectFile(file: File): Promise<boolean> {
     saveState = 'saved';
     void persistNow();
     void refreshProjects();
+    track('volt_project_opened', { source: 'file', ...projectStats() });
     notify(`${t('Project “')}${project.name}${t('” loaded.')}`, 'success');
     return true;
   } catch (error) {
@@ -1834,6 +1895,7 @@ async function saveProjectFile(): Promise<void> {
   try {
     await persistNow();
     downloadProjectJson(plainProject());
+    track('volt_project_saved', { export_type: 'json', ...projectStats() });
     notify(t('Project JSON download started.'), 'success');
   } catch (error) {
     fail(error);
@@ -1844,6 +1906,7 @@ function downloadSvgFile(): void {
   const kind = ui.mode === 'panel' ? 'panel' : 'schematic';
   try {
     exportSvg(plainProject(), kind);
+    track('volt_exported', { export_type: 'svg', view_mode: kind, ...projectStats() });
     notify(t('SVG export started.'), 'success');
   } catch (error) {
     fail(error);
@@ -1854,6 +1917,7 @@ async function downloadPngFile(): Promise<void> {
   const kind = ui.mode === 'panel' ? 'panel' : 'schematic';
   try {
     await exportPng(plainProject(), kind);
+    track('volt_exported', { export_type: 'png', view_mode: kind, ...projectStats() });
     notify(t('PNG export started.'), 'success');
   } catch (error) {
     fail(error);
@@ -1864,6 +1928,7 @@ function downloadBomCsvFile(): void {
   try {
     const data = plainProject();
     downloadBlob(buildBomCsv(data), `${fileStem(data)}${getLanguage() === 'es' ? '-lista-de-materiales.csv' : '-bill-of-materials.csv'}`, 'text/csv;charset=utf-8');
+    track('volt_exported', { export_type: 'bom_csv', view_mode: 'bom', ...projectStats(data) });
     notify(t('Bill of materials CSV exported.'), 'success');
   } catch (error) {
     fail(error);
@@ -1874,6 +1939,7 @@ function downloadNetworkCsvFile(): void {
   try {
     const data = plainProject();
     downloadBlob(buildNetworkCsv(data), `${fileStem(data)}${getLanguage() === 'es' ? '-red.csv' : '-network.csv'}`, 'text/csv;charset=utf-8');
+    track('volt_exported', { export_type: 'network_csv', view_mode: 'bom', ...projectStats(data) });
     notify(t('Network inventory exported.'), 'success');
   } catch (error) {
     fail(error);
@@ -1884,6 +1950,7 @@ function downloadHtmlReportFile(): void {
   try {
     const data = plainProject();
     exportHtmlReport(data);
+    track('volt_exported', { export_type: 'html_report', view_mode: ui.mode, ...projectStats(data) });
     notify(t('HTML report exported.'), 'success');
   } catch (error) {
     fail(error);

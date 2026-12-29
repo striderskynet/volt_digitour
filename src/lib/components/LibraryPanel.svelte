@@ -5,6 +5,7 @@
   import { t } from '../i18n.svelte';
   import { CATEGORIES } from '../data';
   import { catalogName, categoryColor, categoryName, matchesCatalogSearch } from '../domain/catalog';
+  import { track } from '../analytics';
   import type { CatalogItem } from '../types';
   import Dropdown from './Dropdown.svelte';
   import Icon from './Icon.svelte';
@@ -52,6 +53,28 @@
   const countText = $derived(
     filtered.length === studio.catalog.length ? String(studio.catalog.length) : `${filtered.length} / ${studio.catalog.length}`
   );
+
+  let searchTrackTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastTrackedSearch = '';
+  $effect(() => {
+    const term = studio.ui.search.trim();
+    const count = filtered.length;
+    const category = studio.ui.category;
+    if (searchTrackTimer) clearTimeout(searchTrackTimer);
+    if (!term) {
+      lastTrackedSearch = '';
+      return;
+    }
+    searchTrackTimer = setTimeout(() => {
+      if (studio.ui.search.trim() === term && lastTrackedSearch !== term) {
+        lastTrackedSearch = term;
+        track('volt_catalog_searched', { query_length: term.length, result_count: count, category });
+      }
+    }, 800);
+    return () => {
+      if (searchTrackTimer) clearTimeout(searchTrackTimer);
+    };
+  });
 
   let press: { id: string; x: number; y: number; pointerId: number; touch: boolean } | null = null;
   let activeCard: HTMLElement | null = null;

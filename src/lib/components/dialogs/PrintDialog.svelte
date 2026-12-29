@@ -3,6 +3,7 @@
   import { studio } from '../../state/studio.svelte';
   import { locale, t } from '../../i18n.svelte';
   import { buildExportSvg } from '../../export';
+  import { track } from '../../analytics';
   import Dialog from '../Dialog.svelte';
   import Dropdown from '../Dropdown.svelte';
   import Icon from '../Icon.svelte';
@@ -54,6 +55,7 @@
 
   async function printPages(): Promise<void> {
     await tick();
+    track('volt_printed', { scope, orientation });
     window.print();
   }
 

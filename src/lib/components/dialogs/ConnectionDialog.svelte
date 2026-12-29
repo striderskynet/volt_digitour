@@ -109,7 +109,7 @@
     event.preventDefault();
     if (!canSubmit) return;
     try {
-      studio.connectNodes(fromNodeId, fromPortId, toNodeId, toPortId, kind);
+    studio.connectNodes(fromNodeId, fromPortId, toNodeId, toPortId, kind, 'dialog');
       studio.closeDialog();
       studio.setMode('schematic');
       studio.toast(t('Connection created.'), 'success');
