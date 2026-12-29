@@ -1,25 +1,23 @@
 # Analytics
 
-Volt Studio loads Google Tag Manager container `GTM-NHZ7KQ9S` from `index.html`:
+Volt Studio uses two Google tags from `index.html`:
 
-- The GTM script is the first script in `<head>`.
-- The `<noscript>` iframe is the first element inside `<body>`.
-- App events are pushed to `window.dataLayer` by `src/lib/analytics.ts`.
+- **Google Tag Manager:** container `GTM-NHZ7KQ9S`, with the script in `<head>` and the `<noscript>` iframe at the start of `<body>`.
+- **Google tag (gtag.js):** GA4 measurement ID `G-0Z3VSEGHX0`, loaded in `<head>` with `send_page_view: false`.
+
+App events are pushed to `window.dataLayer` and sent to GA4 by `src/lib/analytics.ts`.
 
 ## GTM and GA4
 
-`GTM-NHZ7KQ9S` is a Google Tag Manager container ID, not a GA4 measurement ID. GTM loads the container; GA4 receives data only after a Google tag and GA4 event tags are configured inside that container.
+The GTM container already includes a Google tag for GA4 measurement ID `G-0Z3VSEGHX0`. The split is intentional:
 
-Suggested setup inside GTM:
+- **Page views and enhanced measurement:** handled once by the Google tag inside GTM.
+- **Custom `volt_*` events:** sent once directly by `gtag('event', ...)` from `src/lib/analytics.ts`, with `send_page_view: false` so page views are not duplicated.
+- **dataLayer:** still receives every custom event so future GTM tags and triggers can use it.
 
-1. Add a Google tag with your GA4 measurement ID (`G-XXXXXXXXXX`) if the container does not already have one.
-2. Create Data Layer Variables for the parameters you want to use: `component_type`, `component_category`, `method`, `view_mode`, `export_type`, `template`, `wire_kind`, `category`, `language` and so on.
-3. Create GA4 Event tags triggered by the custom events below. Use the same event names and map the Data Layer Variables as event parameters.
-4. Preview the container with Tag Assistant, use Volt Studio, then publish the container.
+Do not add a second Google tag for `G-0Z3VSEGHX0` in GTM, and do not create GTM GA4 Event tags for the `volt_*` events. Both would double-count. If you prefer to manage custom events inside GTM instead, remove the `gtag('event', ...)` call in `src/lib/analytics.ts` and create matching GA4 Event tags in GTM.
 
-Without a GA4 Measurement ID, this repository cannot send data directly to GA4. If you add a `G-XXXXXXXXXX` ID, the Google tag can be added here or kept inside GTM.
-
-## Events sent to dataLayer
+## Events sent to dataLayer and GA4
 
 All event names start with `volt_`. Count parameters are numbers, enum-like values are short strings. No project names, node labels, IP or MAC addresses, notes, search text or component names are sent.
 
@@ -58,10 +56,10 @@ The shared count parameters are `node_count` (notes excluded), `edge_count`, `cu
 
 ## Verification
 
-The GTM snippet can be checked in the browser console:
+Events can be checked in the browser console:
 
 ```js
 window.dataLayer.filter(item => item.event && item.event.startsWith('volt_'))
 ```
 
-For local development, this shows the events queued even if an ad blocker prevents the GTM script from loading.
+For local development, this shows the events queued even if an ad blocker prevents the Google scripts from loading. GA4 Realtime and DebugView should show `page_view` from GTM plus the `volt_*` events from `analytics.ts`. In a production build check of the network requests, `page_view` was requested once, `scroll` was requested once, and `volt_app_ready`, `volt_view_changed` and `volt_component_added` arrived under measurement ID `G-0Z3VSEGHX0`.

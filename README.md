@@ -151,9 +151,9 @@ The domain layer is framework-independent and covered by Vitest. Browser verific
 
 ## Analytics
 
-Google Tag Manager container `GTM-NHZ7KQ9S` is installed in `index.html`. Volt Studio pushes named events to `window.dataLayer` for the main user actions: projects, exports, printing, library use, components, connections, boards and language changes.
+Google Tag Manager container `GTM-NHZ7KQ9S` and the Google tag for GA4 measurement ID `G-0Z3VSEGHX0` are installed in `index.html`. Page views are handled once by the Google tag inside GTM. Volt Studio sends named `volt_*` events to `window.dataLayer` and directly to GA4 with `gtag('event', ...)` for the main user actions: projects, exports, printing, library use, components, connections, boards and language changes.
 
-`GTM-NHZ7KQ9S` is a Tag Manager container ID, so a GA4 Google tag and GA4 Event tags must be configured inside GTM to see the events in Google Analytics. The full event list, parameters, privacy notes and setup steps are in [docs/analytics.md](docs/analytics.md).
+Do not add a second Google tag for the same GA4 ID or duplicate GA4 Event tags for the `volt_*` events inside GTM. The full event list, parameters, privacy notes and verification steps are in [docs/analytics.md](docs/analytics.md).
 
 ## Notes on this rewrite
 

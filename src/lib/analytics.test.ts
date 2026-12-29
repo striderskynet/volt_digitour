@@ -23,4 +23,12 @@ describe('analytics dataLayer helper', () => {
     track('volt_app_ready', { language: 'en' });
     expect(fakeWindow.dataLayer).toEqual([{ event: 'volt_app_ready', language: 'en' }]);
   });
+
+  it('forwards custom events to the direct Google tag for GA4', () => {
+    const dataLayer: unknown[] = [];
+    const gtag = vi.fn();
+    vi.stubGlobal('window', { dataLayer, gtag });
+    track('volt_exported', { export_type: 'svg', node_count: 3 });
+    expect(gtag).toHaveBeenCalledWith('event', 'volt_exported', { export_type: 'svg', node_count: 3 });
+  });
 });
