@@ -1,12 +1,12 @@
 # Volt Studio
 
-Volt Studio is a local-first workspace for electrical installation diagrams, DIN-rail panel layouts, bills of materials and network inventories. This repository is a complete Svelte 5 rewrite of the original single-file Volt Studio: the editor, state layer, storage and interface were rebuilt from scratch while keeping the 193-component catalog and its drawing conventions.
+Volt Studio is a local-first workspace for electrical installation diagrams, DIN-rail panel layouts, bills of materials and network inventories. This repository is a complete Svelte 5 rewrite of the original single-file Volt Studio: the editor, state layer, storage and interface were rebuilt from scratch while keeping the component catalog and its drawing conventions.
 
 ![Volt Studio diagram view](docs/screenshots/diagram-en.png)
 
 ## What it does
 
-- **Installation diagram**: 193 built-in components across 13 categories, custom components, favorites, zones, notes, orthogonal wires with movable segments and detours, multi-selection, align and distribute tools, pan and zoom, and multi-step undo/redo (80 states kept).
+- **Installation diagram**: 364 built-in components across 17 categories, custom components, favorites, zones, notes, orthogonal wires with movable segments and detours, multi-selection, align and distribute tools, pan and zoom, and multi-step undo/redo (80 states kept).
 - **Drag and drop built for real use**: pointer-based dragging from the library to the canvas, a live ghost and drop hint, port-to-port drag wiring with compatibility feedback, group dragging with attached wire routing, auto-pan near canvas edges, pinch zoom, and a rail drop preview that distinguishes valid slots from occupied ones.
 - **DIN panel view**: multiple boards, configurable rows and modules per row, label strip height, row labels, realistic device faces, automatic placement, a reserve tray for unplaced devices, and half-module precision when moving devices on rails.
 - **Bill of materials and network inventory**: automatic deduplication, grouped quantities, prices in EUR, search, and CSV export. Network devices keep hostname, IP, MAC, VLAN, gateway, DNS, SSID and link speed fields with validation.

@@ -4,9 +4,10 @@ import { catalogName, matchesCatalogSearch } from './catalog';
 
 describe('embedded catalog', () => {
   it('keeps the full original library', () => {
-    expect(BUILTIN_CATALOG).toHaveLength(193);
-    expect(CATEGORIES).toHaveLength(13);
-    expect(new Set(BUILTIN_CATALOG.map(item => item.id)).size).toBe(193);
+    expect(BUILTIN_CATALOG).toHaveLength(364);
+    expect(CATEGORIES).toHaveLength(17);
+    expect(new Set(BUILTIN_CATALOG.map(item => item.id)).size).toBe(364);
+    expect(CATEGORIES.every(category => BUILTIN_CATALOG.some(item => item.category === category.id))).toBe(true);
     expect(Object.keys(ICONS).length).toBeGreaterThanOrEqual(100);
   });
 
