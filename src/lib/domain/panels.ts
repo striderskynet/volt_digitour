@@ -9,6 +9,11 @@ export const ROW_TITLE_H = 20;
 export const ROW_LABEL_GAP = 8;
 export const ROW_RAIL_GAP = 12;
 export const DEVICE_H = 108;
+export const PANEL_TERM_H = 22;
+export const PANEL_PORT_DOT_OFFSET = 16;
+export const PANEL_WIRE_LANE = 6;
+export const PANEL_MIN_WIRE_LANES = 2;
+export const PANEL_WIRE_GAP = 8;
 export const ROW_BOTTOM_GAP = 22;
 export const BOARD_GAP = 32;
 export const RESERVE_HEADER = 44;
@@ -23,6 +28,12 @@ export interface PanelRowLayout {
   labelH: number;
   railY: number;
   deviceY: number;
+  /** Top of the terminal strip drawn under the devices. */
+  terminalY: number;
+  /** Centre of the first horizontal wiring lane under the devices. */
+  wireTop: number;
+  wireLanes: number;
+  wireH: number;
   bottom: number;
 }
 
@@ -115,19 +126,47 @@ export function firstMount(
   return null;
 }
 
-function panelBoardLayoutBase(board: Board): PanelBoardLayout {
+export function panelDeviceWidth(node: Pick<DiagramNode, 'modules'>): number {
+  return Math.max(6, node.modules * PANEL_SLOT - 3);
+}
+
+/** Number of connections drawn in the panel row gutter, per board and row. */
+function panelWireCounts(project: Pick<Project, 'nodes' | 'board' | 'additionalBoards' | 'edges'>): Map<string, number[]> {
+  const counts = new Map<string, number[]>();
+  const byId = new Map(project.nodes.map(node => [node.id, node]));
+  for (const edge of project.edges ?? []) {
+    const from = byId.get(edge.from.node);
+    const to = byId.get(edge.to.node);
+    if (!from || !to || !from.mount || !to.mount || !from.modules || !to.modules) continue;
+    if (from.mount.row !== to.mount.row) continue;
+    const boardId = mountedBoardId(project, from);
+    if (!boardId || mountedBoardId(project, to) !== boardId) continue;
+    const board = boardById(project, boardId);
+    if (!board) continue;
+    const list = counts.get(boardId) ?? Array.from({ length: board.rows }, () => 0);
+    list[from.mount.row] += 1;
+    counts.set(boardId, list);
+  }
+  return counts;
+}
+
+function panelBoardLayoutBase(board: Board, wires: number[] = []): PanelBoardLayout {
   const labelH = clamp((board.labelHeightMm ?? 20) * 2.4, 26, 96);
   const contentW = board.columns * PANEL_SLOT;
-  const rowHeight = ROW_TITLE_H + ROW_LABEL_GAP + labelH + ROW_RAIL_GAP + DEVICE_H + ROW_BOTTOM_GAP - 12;
   const rows: PanelRowLayout[] = [];
   let y = PANEL_HEADER;
   for (let index = 0; index < board.rows; index++) {
+    const wireLanes = Math.max(PANEL_MIN_WIRE_LANES, wires[index] ?? 0);
+    const wireH = PANEL_TERM_H + wireLanes * PANEL_WIRE_LANE + PANEL_WIRE_GAP;
     const titleY = y + ROW_TITLE_H;
     const labelY = y + ROW_TITLE_H + ROW_LABEL_GAP;
     const railY = labelY + labelH + ROW_RAIL_GAP;
     const deviceY = railY - 12;
-    rows.push({ index, titleY, labelY, labelH, railY, deviceY, bottom: deviceY + DEVICE_H + ROW_BOTTOM_GAP });
-    y += rowHeight;
+    const terminalY = deviceY + DEVICE_H + 2;
+    const wireTop = deviceY + DEVICE_H + PANEL_TERM_H + 4;
+    const bottom = deviceY + DEVICE_H + wireH + ROW_BOTTOM_GAP;
+    rows.push({ index, titleY, labelY, labelH, railY, deviceY, terminalY, wireTop, wireLanes, wireH, bottom });
+    y += ROW_TITLE_H + ROW_LABEL_GAP + labelH + ROW_RAIL_GAP + DEVICE_H + wireH + ROW_BOTTOM_GAP - 12;
   }
   return {
     board,
@@ -142,8 +181,9 @@ function panelBoardLayoutBase(board: Board): PanelBoardLayout {
   };
 }
 
-export function panelLayout(project: Pick<Project, 'nodes' | 'board' | 'additionalBoards' | 'settings'>): PanelLayout {
-  const boards = allBoards(project).map(panelBoardLayoutBase);
+export function panelLayout(project: Pick<Project, 'nodes' | 'board' | 'additionalBoards' | 'settings' | 'edges'>): PanelLayout {
+  const wireCounts = panelWireCounts(project);
+  const boards = allBoards(project).map(board => panelBoardLayoutBase(board, wireCounts.get(board.id) ?? []));
   const columns = clamp(Math.floor(project.settings.panelColumns || 2), 1, 3);
   const widths = Array<number>(columns).fill(0);
   const heights = Array<number>(Math.ceil(boards.length / columns)).fill(0);
@@ -181,13 +221,13 @@ export function panelLayout(project: Pick<Project, 'nodes' | 'board' | 'addition
   };
 }
 
-export function panelBounds(project: Pick<Project, 'nodes' | 'board' | 'additionalBoards' | 'settings'>): { x: number; y: number; w: number; h: number } {
+export function panelBounds(project: Pick<Project, 'nodes' | 'board' | 'additionalBoards' | 'settings' | 'edges'>): { x: number; y: number; w: number; h: number } {
   const layout = panelLayout(project);
   return { x: 0, y: 0, w: Math.max(layout.w, 320), h: layout.h };
 }
 
 export function panelDropTarget(
-  project: Pick<Project, 'nodes' | 'board' | 'additionalBoards' | 'settings'>,
+  project: Pick<Project, 'nodes' | 'board' | 'additionalBoards' | 'settings' | 'edges'>,
   point: Point,
   options: { ignoreId?: string; modules?: number; offsetX?: number } = {}
 ): PanelDropTarget | null {

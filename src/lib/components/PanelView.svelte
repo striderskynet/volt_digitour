@@ -4,12 +4,17 @@
   import { dragState } from '../state/drag.svelte';
   import { t } from '../i18n.svelte';
   import { iconPath } from '../data';
-  import { catalogName, categoryColor, definitionOf } from '../domain/catalog';
+  import { catalogName, categoryColor, definitionOf, portLabel } from '../domain/catalog';
   import { deviceFace, differentialType, panelCaption } from '../domain/devices';
+  import { portsOf, resolveWireKind } from '../domain/geometry';
+  import { KINDS, portColor } from '../domain/kinds';
+  import { panelPortKey, panelPortViews, panelWirePreviewPath, panelWireViews, type PanelPortView } from '../domain/panelWiring';
   import {
     DEVICE_H,
     PANEL_HEADER,
     PANEL_SLOT,
+    PANEL_TERM_H,
+    ROW_BOTTOM_GAP,
     boardMount,
     mountedBoardId,
     panelDropTarget,
@@ -19,7 +24,7 @@
     type PanelLooseBox,
     type PanelRowLayout
   } from '../domain/panels';
-  import type { CatalogItem, DiagramNode, Mount, Point } from '../types';
+  import type { CatalogItem, CatalogPort, DiagramNode, Mount, Point } from '../types';
   import Dropdown from './Dropdown.svelte';
   import Icon from './Icon.svelte';
 
@@ -68,6 +73,19 @@
     boardId: string | null;
   }
 
+  interface PanelPortRenderView extends PanelPortView {
+    pending: boolean;
+    hover: boolean;
+    compatible: boolean | null;
+  }
+
+  interface TerminalGroup {
+    node: DiagramNode;
+    board: PanelBoardLayout;
+    row: PanelRowLayout;
+    ports: PanelPortRenderView[];
+  }
+
   let stageEl: HTMLDivElement | undefined = $state();
   let svgEl: SVGSVGElement | undefined = $state();
   let deviceDrag = $state<DeviceDrag | null>(null);
@@ -75,6 +93,9 @@
   let spaceHeld = $state(false);
   let stageHovered = $state(false);
   let lastTap: { id: string; time: number; x: number; y: number } | null = null;
+  let hoverPort = $state<{ node: string; port: string } | null>(null);
+  let wireDrag = $state<{ pointerId: number; startX: number; startY: number; cursor: Point; hover: { node: string; port: string } | null; moved: boolean } | null>(null);
+  let info = $state<{ nodeId: string; x: number; y: number } | null>(null);
 
   const layout = $derived(panelLayout(studio.project));
 
@@ -157,8 +178,72 @@
   });
 
   const cursor = $derived(
-    deviceDrag?.started || panDrag?.moved ? 'grabbing' : studio.ui.tool === 'pan' || spaceHeld ? 'grab' : 'default'
+    wireDrag ? 'crosshair' : deviceDrag?.started || panDrag?.moved ? 'grabbing' : studio.ui.tool === 'pan' || spaceHeld ? 'grab' : 'default'
   );
+
+  const portViews = $derived(panelPortViews(studio.project, layout));
+  const wireViews = $derived(panelWireViews(studio.project, layout));
+  const portByKey = $derived(new Map(portViews.map(view => [panelPortKey(view.node.id, view.port.id), view])));
+  const portRenderViews = $derived.by((): PanelPortRenderView[] => {
+    const pending = studio.ui.pending;
+    const pendingView = pending ? portByKey.get(panelPortKey(pending.node, pending.port)) ?? null : null;
+    return portViews.map(view => {
+      const isPending = !!pending && pending.node === view.node.id && pending.port === view.port.id;
+      const isHover = hoverPort?.node === view.node.id && hoverPort.port === view.port.id;
+      let compatible: boolean | null = null;
+      if (isHover && pendingView) {
+        try {
+          resolveWireKind(pendingView.port, view.port, studio.ui.wireChoice);
+          compatible = true;
+        } catch {
+          compatible = false;
+        }
+      }
+      return { ...view, pending: isPending, hover: isHover, compatible };
+    });
+  });
+  const terminalGroups = $derived.by((): TerminalGroup[] => {
+    const groups = new Map<string, TerminalGroup>();
+    for (const view of portRenderViews) {
+      let group = groups.get(view.node.id);
+      if (!group) {
+        const board = layout.boards.find(item => item.board.id === view.boardId);
+        const row = board?.rows[view.row];
+        if (!board || !row) continue;
+        group = { node: view.node, board, row, ports: [] };
+        groups.set(view.node.id, group);
+      }
+      group.ports.push(view);
+    }
+    return [...groups.values()];
+  });
+  const selectedWireView = $derived(wireViews.find(view => view.edge.id === studio.ui.edgeId) ?? null);
+  const pendingPortView = $derived.by(() => {
+    const pending = studio.ui.pending;
+    return pending ? portByKey.get(panelPortKey(pending.node, pending.port)) ?? null : null;
+  });
+  const wirePreview = $derived.by(() => {
+    if (!wireDrag || !pendingPortView) return null;
+    const target = wireDrag.hover ? portByKey.get(panelPortKey(wireDrag.hover.node, wireDrag.hover.port)) ?? null : null;
+    let compatible = true;
+    if (target) {
+      try {
+        resolveWireKind(pendingPortView.port, target.port, studio.ui.wireChoice);
+      } catch {
+        compatible = false;
+      }
+    }
+    return { path: panelWirePreviewPath(pendingPortView, target ?? wireDrag.cursor), color: compatible ? pendingPortView.color : '#ef4444' };
+  });
+  const infoNode = $derived(info ? studio.project.nodes.find(node => node.id === info!.nodeId) ?? null : null);
+  const infoDef = $derived(infoNode ? definitionOf(studio.project, infoNode) : null);
+  const infoTerminals = $derived(infoNode ? portsOf(studio.project, infoNode) : []);
+  const infoStyle = $derived.by(() => {
+    if (!info || !stageEl) return '';
+    const left = Math.min(Math.max(8, info.x + 14), Math.max(8, stageEl.clientWidth - 336));
+    const top = Math.min(Math.max(8, info.y + 16), Math.max(8, stageEl.clientHeight - 230));
+    return `left:${left}px;top:${top}px;`;
+  });
 
   // ---------------------------------------------------------------------------
   // Text measuring helpers (SVG has no automatic truncation)
@@ -324,6 +409,13 @@
     if (node.props.meterValue) parts.push(joined([node.props.meterValue, node.props.meterUnit]));
     parts.push(`${node.modules}${t(' module(s)')}`);
     return parts.filter(Boolean).join(' · ');
+  }
+
+  /** Keep the tiny terminal strip readable: short custom names stay, long catalog names become IN/OUT. */
+  function terminalText(port: CatalogPort): string {
+    const label = portLabel(port).trim();
+    if (label.length <= 6 && !/\s/.test(label)) return label;
+    return port.side === 'bottom' || port.side === 'right' ? 'OUT' : 'IN';
   }
 
   function breakerDetail(node: DiagramNode): string {
@@ -494,9 +586,35 @@
     }
   }
 
+  function portTargetAt(clientX: number, clientY: number): { node: string; port: string } | null {
+    const hit = document.elementFromPoint(clientX, clientY);
+    const el = hit?.closest?.('[data-port]');
+    if (!el) return null;
+    const node = el.getAttribute('data-owner');
+    const port = el.getAttribute('data-port-id');
+    return node && port ? { node, port } : null;
+  }
+
+  function showDeviceInfo(nodeId: string, clientX: number, clientY: number): void {
+    if (deviceDrag?.started || wireDrag) return;
+    const rect = stageEl?.getBoundingClientRect();
+    info = { nodeId, x: clientX - (rect?.left ?? 0), y: clientY - (rect?.top ?? 0) };
+  }
+
+  function showDeviceInfoAtNode(nodeId: string, target: Element): void {
+    const rect = target.getBoundingClientRect();
+    showDeviceInfo(nodeId, rect.left + rect.width / 2, rect.bottom);
+  }
+
+  function hideDeviceInfo(): void {
+    info = null;
+  }
+
   function startDeviceDrag(event: PointerEvent, nodeId: string): void {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    if (deviceDrag || panDrag || dragState.active) return;
+    if (deviceDrag || panDrag || wireDrag || dragState.active) return;
+    info = null;
+    hoverPort = null;
     const node = studio.project.nodes.find(item => item.id === nodeId);
     if (!node) return;
     if (deviceFace(node, definitionOf(studio.project, node)) === 'service_breaker') return;
@@ -544,10 +662,50 @@
   }
 
   function onBackgroundPointerDown(event: PointerEvent): void {
-    if (deviceDrag || panDrag || dragState.active) return;
+    if (deviceDrag || panDrag || wireDrag || dragState.active) return;
     if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1) return;
     const target = event.target as Element | null;
-    if (target?.closest?.('.panel-device, .reserve-card')) return;
+    const freePan = spaceHeld || event.button === 1 || studio.ui.tool === 'pan';
+    if (!freePan) {
+      const portEl = target?.closest?.('[data-port]');
+      if (portEl) {
+        event.preventDefault();
+        const owner = portEl.getAttribute('data-owner');
+        const port = portEl.getAttribute('data-port-id');
+        if (!owner || !port) return;
+        info = null;
+        if (studio.ui.pending) {
+          studio.handlePort(owner, port);
+          return;
+        }
+        studio.handlePort(owner, port);
+        const pending = studio.ui.pending as { node: string; port: string } | null;
+        if (pending?.node === owner && pending.port === port) {
+          svgEl?.focus({ preventScroll: true });
+          try {
+            svgEl?.setPointerCapture(event.pointerId);
+          } catch {
+            // Pointer capture can fail when the pointer is already released.
+          }
+          wireDrag = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            cursor: toWorld(event.clientX, event.clientY),
+            hover: null,
+            moved: false
+          };
+        }
+        return;
+      }
+      const edgeEl = target?.closest?.('[data-panel-edge]');
+      if (edgeEl) {
+        event.preventDefault();
+        studio.selectEdge(edgeEl.getAttribute('data-panel-edge') ?? '');
+        return;
+      }
+    }
+    if (target?.closest?.('.panel-device, .reserve-card, .panel-caption')) return;
     event.preventDefault();
     const boardId = target?.closest?.('[data-board-id]')?.getAttribute('data-board-id') ?? null;
     panDrag = {
@@ -569,6 +727,23 @@
   }
 
   function onPointerMove(event: PointerEvent): void {
+    if (wireDrag && event.pointerId === wireDrag.pointerId) {
+      const pending = studio.ui.pending;
+      const target = portTargetAt(event.clientX, event.clientY);
+      const hover = target && !(pending && target.node === pending.node && target.port === pending.port) ? target : null;
+      wireDrag = {
+        ...wireDrag,
+        moved: wireDrag.moved || Math.hypot(event.clientX - wireDrag.startX, event.clientY - wireDrag.startY) > DRAG_THRESHOLD,
+        cursor: toWorld(event.clientX, event.clientY),
+        hover
+      };
+      return;
+    }
+    if (!deviceDrag && !panDrag && !spaceHeld && studio.ui.tool !== 'pan') {
+      hoverPort = portTargetAt(event.clientX, event.clientY);
+    } else if (!wireDrag) {
+      hoverPort = null;
+    }
     if (deviceDrag && event.pointerId === deviceDrag.pointerId) {
       if (!deviceDrag.started) {
         if (Math.hypot(event.clientX - deviceDrag.startX, event.clientY - deviceDrag.startY) <= DRAG_THRESHOLD) return;
@@ -598,6 +773,15 @@
   }
 
   function onPointerUp(event: PointerEvent): void {
+    if (wireDrag && event.pointerId === wireDrag.pointerId) {
+      const drag = wireDrag;
+      wireDrag = null;
+      hoverPort = null;
+      releaseCapture(event.pointerId);
+      const target = portTargetAt(event.clientX, event.clientY);
+      if (drag.moved && target) studio.handlePort(target.node, target.port);
+      return;
+    }
     if (deviceDrag && event.pointerId === deviceDrag.pointerId) {
       const drag = deviceDrag;
       releaseCapture(event.pointerId);
@@ -626,7 +810,7 @@
   }
 
   function onPointerCancel(event: PointerEvent): void {
-    if (deviceDrag?.pointerId === event.pointerId || panDrag?.pointerId === event.pointerId) cancelActiveDrag();
+    if (deviceDrag?.pointerId === event.pointerId || panDrag?.pointerId === event.pointerId || wireDrag?.pointerId === event.pointerId) cancelActiveDrag();
   }
 
   function dropDevice(drag: DeviceDrag, event: PointerEvent): void {
@@ -669,6 +853,13 @@
   }
 
   function cancelActiveDrag(): void {
+    if (wireDrag) {
+      const drag = wireDrag;
+      releaseCapture(drag.pointerId);
+      wireDrag = null;
+      hoverPort = null;
+      studio.cancelWire(true);
+    }
     if (deviceDrag) {
       const drag = deviceDrag;
       releaseCapture(drag.pointerId);
@@ -697,7 +888,7 @@
 
   // Escape only while a drag/pan is active, so we never compete with App shortcuts.
   $effect(() => {
-    if (!deviceDrag && !panDrag) return;
+    if (!deviceDrag && !panDrag && !wireDrag) return;
     if (typeof window === 'undefined') return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -735,6 +926,11 @@
   });
 
   onDestroy(() => {
+    if (wireDrag) {
+      releaseCapture(wireDrag.pointerId);
+      wireDrag = null;
+      studio.cancelWire(true);
+    }
     if (deviceDrag) {
       releaseCapture(deviceDrag.pointerId);
       if (deviceDrag.started) studio.cancelInteraction(deviceDrag.before);
@@ -768,6 +964,8 @@
     onpointerleave={() => {
       stageHovered = false;
       spaceHeld = false;
+      hoverPort = null;
+      info = null;
     }}
     onwheel={onWheel}
   >
@@ -800,12 +998,71 @@
         {@render reserveView()}
       {/if}
 
+      <!-- Wiring between devices mounted on the same board row. -->
+      {#each wireViews as view (view.edge.id)}
+        <g class="panel-wire" data-panel-edge={view.edge.id}>
+          <title>{view.from.node.tag || view.from.node.label}: {view.from.label} → {view.to.node.tag || view.to.node.label}: {view.to.label} · {t(KINDS[view.edge.kind].name)}</title>
+          <path
+            d={view.path}
+            fill="none"
+            stroke="transparent"
+            stroke-width="6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            style="cursor: pointer;"
+          />
+          <path
+            d={view.path}
+            fill="none"
+            stroke={view.color}
+            stroke-width={view.edge.kind === 'ac' ? '2.2' : '2.5'}
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            pointer-events="none"
+          />
+        </g>
+      {/each}
+      {#if selectedWireView}
+        <path
+          data-ui-only="true"
+          d={selectedWireView.path}
+          fill="none"
+          stroke="#2563eb"
+          stroke-opacity="0.22"
+          stroke-width="8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          pointer-events="none"
+        />
+      {/if}
+
       {#each layout.boards as board (board.board.id)}
         {#each mountedByBoard.get(board.board.id) ?? [] as node (node.id)}
           {@render captionView(node, definitionOf(studio.project, node), board)}
           {@render deviceView(node, definitionOf(studio.project, node), board)}
         {/each}
       {/each}
+
+      {#each terminalGroups as group (group.node.id)}
+        {@render terminalView(group)}
+      {/each}
+
+      {#if wirePreview}
+        <path
+          data-ui-only="true"
+          d={wirePreview.path}
+          fill="none"
+          stroke={wirePreview.color}
+          stroke-width="2.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-dasharray="7 5"
+          pointer-events="none"
+        />
+        {#if wireDrag}
+          <circle data-ui-only="true" cx={wireDrag.cursor.x} cy={wireDrag.cursor.y} r="4" fill={wirePreview.color} pointer-events="none" />
+        {/if}
+      {/if}
 
       <!-- Editor overlays: everything below is transient and removed from exports. -->
       {#each layout.boards as board (board.board.id)}
@@ -924,6 +1181,48 @@
       {/if}
     </g>
   </svg>
+
+  {#if infoNode && infoDef}
+    <div
+      class="pointer-events-none absolute z-30 w-80 max-w-[calc(100%-1rem)] rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-pop backdrop-blur-sm"
+      style={infoStyle}
+      role="tooltip"
+    >
+      <div class="flex items-center gap-2">
+        <span
+          class="truncate rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide"
+          style="background: {categoryColor(infoDef)}1a; color: {categoryColor(infoDef)};"
+        >{infoNode.tag || '—'}</span>
+        {#if infoNode.props.circuit}
+          <span class="truncate text-[10px] font-semibold text-slate-500">{t('Circuit')} {infoNode.props.circuit}</span>
+        {/if}
+      </div>
+      <div class="mt-1 break-words text-sm font-semibold leading-snug text-slate-900">
+        {infoNode.label || catalogName(infoDef)}
+      </div>
+      <div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
+        {#if infoNode.props.rating}<span>{t('Rating')}: {infoNode.props.rating}</span>{/if}
+        {#if infoNode.props.voltage}<span>{t('Voltage')}: {infoNode.props.voltage}</span>{/if}
+        {#if infoNode.props.curve}<span>{t('Curve')}: {infoNode.props.curve}</span>{/if}
+        {#if infoNode.props.sensitivity}<span>{t('Sensitivity')}: {infoNode.props.sensitivity}</span>{/if}
+        {#if infoNode.props.location}<span>{t('Location')}: {infoNode.props.location}</span>{/if}
+        <span>{infoNode.modules} {t('module(s)')}</span>
+      </div>
+      {#if infoTerminals.length}
+        <div class="mt-2 flex flex-wrap gap-1">
+          {#each infoTerminals as port (port.id)}
+            <span
+              class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+              style="border-left: 2px solid {portColor(port)};"
+            >{portLabel(port)}</span>
+          {/each}
+        </div>
+      {/if}
+      {#if infoNode.props.notes}
+        <p class="mt-2 line-clamp-3 text-[11px] leading-snug text-slate-500">{infoNode.props.notes}</p>
+      {/if}
+    </div>
+  {/if}
 
   <div
     class="absolute left-1/2 top-3 z-10 flex w-max max-w-[calc(100%-0.75rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white/95 px-2 py-1.5 shadow-pop backdrop-blur-sm sm:gap-2"
@@ -1058,8 +1357,8 @@
       />
     {/each}
 
-    <!-- Mounting well -->
-    <rect x={board.contentX - 4} y={row.deviceY - 6} width={board.contentW + 8} height={DEVICE_H + 24} rx="9" fill="#f5f7fa" stroke="#e5eaf0" stroke-width="1" />
+    <!-- Mounting well, terminal strip and wiring gutter -->
+    <rect x={board.contentX - 4} y={row.deviceY - 6} width={board.contentW + 8} height={DEVICE_H + row.wireH + 24} rx="9" fill="#f5f7fa" stroke="#e5eaf0" stroke-width="1" />
     {@render rail(board, row)}
 
     <!-- Empty slot guides and module numbers -->
@@ -1075,7 +1374,7 @@
         stroke-width="1"
         stroke-dasharray="3 5"
       />
-      <text x={board.contentX + column * PANEL_SLOT + (PANEL_SLOT - 3) / 2} y={row.deviceY + DEVICE_H + 13} text-anchor="middle" font-size="8" font-weight="500" fill="#9aa7b6">
+      <text x={board.contentX + column * PANEL_SLOT + (PANEL_SLOT - 3) / 2} y={row.bottom - ROW_BOTTOM_GAP + 13} text-anchor="middle" font-size="8" font-weight="500" fill="#9aa7b6">
         {column + 1}
       </text>
     {/each}
@@ -1128,7 +1427,21 @@
 
 {#snippet captionView(node: DiagramNode, def: CatalogItem | null, board: PanelBoardLayout)}
   {#if hasCaption(node, def)}
-    <g transform="translate({mountedX(board, node)} {board.y + captionOffsetY(board, node)})" pointer-events="none">
+    <g
+      class="panel-caption"
+      transform="translate({mountedX(board, node)} {board.y + captionOffsetY(board, node)})"
+      role="button"
+      tabindex="0"
+      aria-label={deviceTitle(node, def)}
+      onpointerenter={event => showDeviceInfo(node.id, event.clientX, event.clientY)}
+      onpointerleave={hideDeviceInfo}
+      onpointerdown={event => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        event.stopPropagation();
+        studio.selectNode(node.id);
+      }}
+      onkeydown={event => deviceKeydown(event, node.id)}
+    >
       <rect width={deviceWidth(node)} height={board.labelH} rx="3" fill="#ffffff" stroke="#cbd5df" stroke-width="1" />
       {#if captionHasText(node, def)}
         <text
@@ -1164,9 +1477,12 @@
       tabindex="0"
       aria-label={deviceTitle(node, def)}
       onpointerdown={event => startDeviceDrag(event, node.id)}
+      onpointerenter={event => showDeviceInfo(node.id, event.clientX, event.clientY)}
+      onpointerleave={hideDeviceInfo}
+      onfocus={event => showDeviceInfoAtNode(node.id, event.currentTarget)}
+      onblur={hideDeviceInfo}
       onkeydown={event => deviceKeydown(event, node.id)}
     >
-      <title>{deviceTitle(node, def)}</title>
       <clipPath id="panel-clip-{node.id}">
         <rect x="1.5" y="1.5" width={Math.max(2, deviceWidth(node) - 3)} height={DEVICE_H - 3} rx="5.5" />
       </clipPath>
@@ -1401,6 +1717,71 @@
   <text x={w / 2} y="100" text-anchor="middle" font-size="7.2" font-weight="650" fill="#475569">
     {fitText(joined([amps(node.props.rating), node.props.poles]), w - 8, 7.2)}
   </text>
+{/snippet}
+
+{#snippet terminalView(group: TerminalGroup)}
+  <g class="panel-terminals">
+    <rect
+      x={mountedX(group.board, group.node)}
+      y={group.board.y + group.row.terminalY}
+      width={deviceWidth(group.node)}
+      height={PANEL_TERM_H - 2}
+      rx="3"
+      fill="#fbfcfd"
+      stroke="#dbe3ec"
+      stroke-width="0.8"
+    />
+    {#each group.ports as view, index (view.port.id)}
+      {#if index > 0}
+        <path
+          d="M{view.x - deviceWidth(group.node) / group.ports.length / 2} {group.board.y + group.row.terminalY + 3} V{group.board.y + group.row.terminalY + PANEL_TERM_H - 5}"
+          stroke="#e5ebf2"
+          stroke-width="0.7"
+          pointer-events="none"
+        />
+      {/if}
+      <text
+        x={view.x}
+        y={group.board.y + group.row.terminalY + 9.5}
+        text-anchor="middle"
+        font-size="6"
+        font-weight="650"
+        fill="#5b6b7d"
+        pointer-events="none"
+      >{fitText(terminalText(view.port), Math.max(8, deviceWidth(group.node) / group.ports.length - 3), 6)}</text>
+      <g
+        class="panel-port"
+        data-port
+        data-owner={group.node.id}
+        data-port-id={view.port.id}
+        transform="translate({view.x} {view.y})"
+        style="cursor: crosshair;"
+      >
+        <title>{view.label}</title>
+            <circle r="11" fill="transparent" />
+        {#if view.pending || view.hover}
+          <circle
+            data-ui-only="true"
+            r={view.pending ? 10 : 8.5}
+            fill={view.pending ? view.color : 'transparent'}
+            fill-opacity={view.pending ? 0.15 : 0}
+            stroke={view.pending ? view.color : view.compatible === false ? '#ef4444' : '#2563eb'}
+            stroke-width="1.5"
+            stroke-dasharray={view.pending ? '3 3' : undefined}
+            pointer-events="none"
+          />
+        {/if}
+        <circle
+          r={view.pending ? 6.5 : 5.2}
+          fill={view.pending ? view.color : view.connected ? view.color : '#ffffff'}
+          fill-opacity={view.connected && !view.pending ? 0.35 : 1}
+          stroke={view.pending ? '#ffffff' : view.color}
+          stroke-width="2"
+          pointer-events="none"
+        />
+      </g>
+    {/each}
+  </g>
 {/snippet}
 
 {#snippet reserveView()}

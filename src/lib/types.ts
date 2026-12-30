@@ -79,6 +79,8 @@ export interface NodeProps {
   linkSpeed?: string;
   networkMode?: string;
   networkNotes?: string;
+  /** Per-device terminal override. Undefined uses the catalog terminals. */
+  ports?: CatalogPort[];
   [key: string]: any;
 }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { DiagramNode, PortKind, WireKind } from '../../types';
+  import type { CatalogPort, DiagramNode, PortKind, WireKind } from '../../types';
   import { studio } from '../../state/studio.svelte';
   import { locale, t } from '../../i18n.svelte';
   import {
@@ -24,6 +24,7 @@
   import { isNetworkNode } from '../../domain/network';
   import { portsOf } from '../../domain/geometry';
   import { KINDS } from '../../domain/kinds';
+  import { nextNodePortId } from '../../domain/ports';
   import { nodeBoard } from '../../domain/panels';
   import Dropdown from '../Dropdown.svelte';
   import Icon from '../Icon.svelte';
@@ -33,6 +34,7 @@
   let { node }: { node: DiagramNode } = $props();
 
   let revision = $state(0);
+  let editingPorts = $state(false);
   function apply(ok: boolean): boolean {
     // Rejected edits usually happen in a dropdown that keeps its local value; rebuilding the keyed body shows the stored value again.
     if (!ok) revision += 1;
@@ -54,6 +56,7 @@
   const ports = $derived(portsOf(studio.project, node));
   const boardOptions = $derived(studio.allBoards.map(item => ({ value: item.id, label: item.name })));
   const labelMode = $derived(node.props.panelLabelMode ?? 'auto');
+  const hasCustomPorts = $derived(Array.isArray(node.props.ports));
   const iconIndexes = Array.from({ length: MAX_PANEL_ICONS }, (_, index) => index);
 
   const labelModeOptions = $derived([
@@ -93,6 +96,23 @@
     { value: '', label: t('Not specified') },
     { value: 'S', label: t('S · selective') }
   ]);
+  const portSideOptions = $derived([
+    { value: 'top', label: t('Input') },
+    { value: 'bottom', label: t('Output') },
+    { value: 'left', label: t('Left') },
+    { value: 'right', label: t('Right') }
+  ]);
+  const portKindOptions = $derived([
+    { value: 'any', label: t('Generic') },
+    { value: 'ac', label: t('AC') },
+    { value: 'dc', label: t('DC') },
+    { value: 'signal', label: t('Signal') },
+    { value: 'earth', label: t('Earth') },
+    { value: 'audio', label: t('Audio') },
+    { value: 'ethernet', label: t('Ethernet') },
+    { value: 'wifi', label: t('Wi-Fi') },
+    { value: 'fiber', label: t('Fiber') }
+  ]);
   const showDifferential = $derived(
     (!!def && (def.category === 'protection' || def.category === 'custom' || def.icon === 'rcd')) ||
       !!node.props.sensitivity ||
@@ -129,6 +149,29 @@
   function startFromPort(portId: string): void {
     studio.handlePort(node.id, portId);
     closeOnMobile();
+  }
+
+  function editPort(index: number, patch: Partial<CatalogPort>): void {
+    const next = ports.map((port, itemIndex) => (itemIndex === index ? { ...port, ...patch } : { ...port }));
+    apply(studio.setNodePorts(node.id, next));
+  }
+
+  function addPort(): void {
+    const label = t('Terminal {number}', { number: ports.length + 1 });
+    apply(
+      studio.setNodePorts(node.id, [
+        ...ports.map(port => ({ ...port })),
+        { id: nextNodePortId(ports), label, labelEs: label, side: 'bottom', kind: 'any' }
+      ])
+    );
+  }
+
+  function removePort(portId: string): void {
+    apply(studio.setNodePorts(node.id, ports.filter(port => port.id !== portId).map(port => ({ ...port }))));
+  }
+
+  function resetPorts(): void {
+    if (apply(studio.setNodePorts(node.id, null))) editingPorts = false;
   }
 
   function clearPanelLabel(): void {
@@ -569,10 +612,73 @@
         </div>
       </section>
 
-      {#if ports.length}
-        <section class="border-t border-slate-100 pt-5 mt-5">
+      <section class="border-t border-slate-100 pt-5 mt-5">
+        <div class="flex items-center justify-between gap-2">
           <div class="section-title">{t('Terminals & connections')}</div>
-          <div class="space-y-1">
+          <button type="button" class="btn btn-ghost btn-sm px-2" onclick={() => (editingPorts = !editingPorts)}>
+            {editingPorts ? t('Done') : t('Edit terminals')}
+          </button>
+        </div>
+        {#if editingPorts}
+          <div class="mt-2 space-y-2">
+            {#each ports as port, index (port.id)}
+              <div class="space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-2">
+                <div class="flex items-start gap-2">
+                  <div class="min-w-0 flex-1">
+                    <Field
+                      label={t('Terminal name')}
+                      value={portLabel(port)}
+                      maxlength={50}
+                      onchange={value => editPort(index, { label: value, labelEs: value })}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-icon btn-sm mt-5"
+                    title={t('Remove terminal')}
+                    aria-label={t('Remove terminal')}
+                    onclick={() => removePort(port.id)}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <span class="field-label">{t('Direction')}</span>
+                    <Dropdown
+                      value={port.side}
+                      options={portSideOptions}
+                      onchange={value => editPort(index, { side: String(value) as CatalogPort['side'] })}
+                      ariaLabel={t('Direction')}
+                      size="sm"
+                    />
+                  </div>
+                  <div>
+                    <span class="field-label">{t('Type')}</span>
+                    <Dropdown
+                      value={port.kind}
+                      options={portKindOptions}
+                      onchange={value => editPort(index, { kind: String(value) as PortKind })}
+                      ariaLabel={t('Type')}
+                      size="sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            {/each}
+            <button type="button" class="btn btn-secondary w-full" onclick={addPort}>
+              <Icon name="plus" size={15} />
+              {t('Add terminal')}
+            </button>
+            {#if hasCustomPorts}
+              <button type="button" class="btn btn-ghost w-full" onclick={resetPorts}>
+                {t('Restore catalog terminals')}
+              </button>
+            {/if}
+          </div>
+        {/if}
+        {#if ports.length}
+          <div class="space-y-1 {editingPorts ? 'mt-3' : ''}">
             {#each ports as port (port.id)}
               <button
                 type="button"
@@ -588,16 +694,18 @@
               </button>
             {/each}
           </div>
-          <button
-            type="button"
-            class="btn btn-secondary mt-3 w-full"
-            onclick={() => studio.openDialog('connect', { fromNodeId: node.id })}
-          >
-            <Icon name="wire" size={16} />
-            {t('Connect to another item')}
-          </button>
-        </section>
-      {/if}
+        {:else if !editingPorts}
+          <p class="mt-2 hint">{t('No terminals defined.')}</p>
+        {/if}
+        <button
+          type="button"
+          class="btn btn-secondary mt-3 w-full"
+          onclick={() => studio.openDialog('connect', { fromNodeId: node.id })}
+        >
+          <Icon name="wire" size={16} />
+          {t('Connect to another item')}
+        </button>
+      </section>
 
       <section class="border-t border-slate-100 pt-5 mt-5">
         <div class="grid grid-cols-2 gap-2">

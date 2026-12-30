@@ -22,6 +22,7 @@ export function isNetworkDevice(node: DiagramNode, project: Pick<Project, 'custo
 export function portsOf(project: Pick<Project, 'custom'>, node: DiagramNode | null | undefined): CatalogPort[] {
   if (!node) return [];
   if (node.type === '__note') return [];
+  if (Array.isArray(node.props?.ports)) return node.props.ports.map(port => ({ ...port }));
   const def = definitionOf(project, node);
   if (!def) return blankPorts();
   if (Array.isArray(def.ports)) return effectivePorts(def, node.props);

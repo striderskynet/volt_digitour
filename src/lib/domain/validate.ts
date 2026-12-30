@@ -25,6 +25,7 @@ import {
 } from './network';
 import { MAX_BOARDS, MAIN_BOARD_ID, emptyProject } from './templates';
 import { normalizeRouting } from './routing';
+import { normalizeNodePorts } from './ports';
 
 const MAX_NODES = 2500;
 const MAX_EDGES = 6000;
@@ -180,6 +181,8 @@ function validateNodeProps(raw: unknown, def: CatalogItem | null, node: Pick<Dia
   Object.assign(props, normalizeNetworkProps(input));
   Object.assign(props, normalizeDeviceProps(input, defaults));
   if (supportsPortCount(def)) props.portCount = validatePortCount(input.portCount ?? defaults.portCount, def);
+  const customPorts = normalizeNodePorts(input.ports);
+  if (customPorts !== undefined) props.ports = customPorts;
   if (node.type !== '__note') {
     if ((props.deviceFace || defaults.deviceFace) === 'service_breaker' && node.modules) {
       throw new Error(t('The service breaker enclosure is placed off the DIN rail (width 0).'));

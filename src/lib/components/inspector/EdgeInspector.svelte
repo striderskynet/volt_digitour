@@ -51,7 +51,7 @@
           <Icon name="wire" size={24} />
         </span>
         <div class="min-w-0">
-          <p class="text-sm font-semibold leading-snug text-slate-900">{t('Diagram connection')}</p>
+          <p class="text-sm font-semibold leading-snug text-slate-900">{t(studio.ui.mode === 'panel' ? 'Panel connection' : 'Diagram connection')}</p>
           <p class="mt-0.5 text-xs text-slate-500">{fromTitle} → {toTitle}</p>
         </div>
       </div>
@@ -103,7 +103,7 @@
       </div>
     </section>
 
-    {#if geometry}
+    {#if geometry && studio.ui.mode !== 'panel'}
       <section class="border-t border-slate-100 pt-5 mt-5">
         <div class="section-title">
           {t('Connection routing')}

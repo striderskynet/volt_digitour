@@ -1,4 +1,4 @@
-import type { WireKind } from '../types';
+import type { CatalogPort, WireKind } from '../types';
 import { t } from '../i18n.svelte';
 
 export interface KindInfo {
@@ -25,6 +25,13 @@ export const NETWORK_WIRE_KINDS: readonly WireKind[] = ['ethernet', 'wifi', 'fib
 
 export function isWireKind(value: unknown): value is WireKind {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(KINDS, value);
+}
+
+/** Colour used for a terminal dot and its default wire. */
+export function portColor(port: Pick<CatalogPort, 'id' | 'label' | 'kind'>): string {
+  if (port.kind === 'any') return KINDS.ac.color;
+  if (port.kind === 'dc') return /minus|negative|négatif|moins|−/i.test(`${port.id} ${port.label}`) ? KINDS.dcminus.color : KINDS.dcplus.color;
+  return KINDS[port.kind as WireKind]?.color ?? '#64748b';
 }
 
 export function wireKindLabel(kind: WireKind): string {

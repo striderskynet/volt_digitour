@@ -61,6 +61,7 @@ import {
   makeTemplate
 } from '../domain/templates';
 import { MAX_COORD, MAX_TRACKS, addDetour, normalizeRouting } from '../domain/routing';
+import { normalizeNodePorts } from '../domain/ports';
 import {
   allBoards as boardsOf,
   alignedZone,
@@ -1360,6 +1361,29 @@ function updateNodeProp(nodeId: string, key: string, value: unknown): boolean {
   }
 }
 
+/** Replace this device's terminals, or reset to the catalog definition with null. */
+function setNodePorts(nodeId: string, ports: CatalogPort[] | null): boolean {
+  const node = project.nodes.find(item => item.id === nodeId);
+  if (!node || node.type === '__note') return false;
+  try {
+    const def = definitionOf(project, node);
+    const next = ports === null ? null : normalizeNodePorts(ports);
+    const nextIds = new Set((next ?? (def ? effectivePorts(def, node.props) : [])).map(port => port.id));
+    if (project.edges.some(edge => [edge.from, edge.to].some(end => end.node === nodeId && !nextIds.has(end.port)))) {
+      throw new Error(t('A connected port cannot be removed. Delete or move its connection first.'));
+    }
+    commit(draft => {
+      const target = draft.nodes.find(item => item.id === nodeId)!;
+      if (next === null) delete target.props.ports;
+      else target.props.ports = next;
+    });
+    return true;
+  } catch (error) {
+    fail(error);
+    return false;
+  }
+}
+
 function updateEdgeField(edgeId: string, key: 'label' | 'kind' | 'section' | 'cable' | 'speed' | 'route' | 'offset', value: unknown): boolean {
   const edge = project.edges.find(item => item.id === edgeId);
   if (!edge) return false;
@@ -1581,7 +1605,6 @@ function connectNodes(fromNodeId: string, fromPortId: string, toNodeId: string, 
 }
 
 function handlePort(nodeId: string, portId: string): void {
-  if (ui.mode !== 'schematic') setMode('schematic');
   const target = project.nodes.find(node => node.id === nodeId);
   const targetPort = target ? portsOf(project, target).find(port => port.id === portId) : null;
   if (!target || !targetPort) {
@@ -2082,6 +2105,7 @@ export const studio = {
   addCustomComponent,
   updateNodeField,
   updateNodeProp,
+  setNodePorts,
   setPanelLabelMode,
   updatePanelIcon,
   updateEdgeField,
